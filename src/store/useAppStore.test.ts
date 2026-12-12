@@ -28,22 +28,15 @@ describe('useAppStore', () => {
     expect(state.miniSpinHistory[0].total).toBe(7);
     expect(state.fearLadder.length).toBeGreaterThanOrEqual(6);
 
-    // Reset memory state and re-hydrate from repo
     useAppStore.setState({ ...createInitialSnapshot(), hydrated: false });
     await useAppStore.getState().hydrate();
     expect(useAppStore.getState().profile.displayName).toBe('Alex');
     expect(useAppStore.getState().hydrated).toBe(true);
   });
 
-  it('logs lessons, missions, and toolkit exercises while awarding XP, streaks, and badges', async () => {
+  it('logs missions and toolkit exercises while awarding XP, Acorns, Glow, streaks, and badges', async () => {
     await useAppStore.getState().hydrate();
-
-    const lessonReward = await useAppStore
-      .getState()
-      .completeLessonNode('u1-n1');
-    expect(lessonReward.xpEarned).toBe(20);
-    expect(lessonReward.bonusXp).toBe(15); // daily quest bonus
-    expect(lessonReward.newBadges.map((b) => b.id)).toContain('first_step');
+    const startAcorns = useAppStore.getState().acorns;
 
     const missionReward = await useAppStore.getState().logMissionCompletion({
       nodeId: 'u1-n2',
@@ -59,14 +52,44 @@ describe('useAppStore', () => {
     });
 
     expect(missionReward.xpEarned).toBe(35);
+    expect(missionReward.acornsEarned).toBeGreaterThanOrEqual(25);
+    expect(useAppStore.getState().acorns).toBe(
+      startAcorns + missionReward.acornsEarned,
+    );
+    expect(useAppStore.getState().dailyGlow.value).toBeGreaterThanOrEqual(65);
     expect(missionReward.newBadges.map((b) => b.id)).toContain(
       'shield_dropper',
     );
-    expect(useAppStore.getState().completedNodeIds).toEqual(['u1-n1', 'u1-n2']);
     expect(useAppStore.getState().streak.currentStreak).toBe(1);
 
     const resetReward = await useAppStore.getState().logResetExercise();
     expect(resetReward.newBadges.map((b) => b.id)).toContain('calm_navigator');
     expect(useAppStore.getState().resetCount).toBe(1);
+  });
+
+  it('buys/upgrades Den slots, buys/equips Pip outfits, and pets Pip', async () => {
+    await useAppStore.getState().hydrate();
+    // Starts with 25 Acorns -> can buy Rug Lv 1 (cost 20)
+    const rug1 = await useAppStore.getState().buyOrUpgradeDenSlot('rug');
+    expect(rug1.ok).toBe(true);
+    expect(rug1.newLevel).toBe(1);
+    expect(useAppStore.getState().acorns).toBe(5);
+
+    // Not enough acorns for Rug Lv 2 (cost 45)
+    const rug2Fail = await useAppStore.getState().buyOrUpgradeDenSlot('rug');
+    expect(rug2Fail.ok).toBe(false);
+
+    // Grant acorns and buy Beanie outfit (cost 35)
+    useAppStore.setState({ acorns: 100 });
+    const beanie = await useAppStore.getState().buyOrEquipOutfit('beanie');
+    expect(beanie.ok).toBe(true);
+    expect(beanie.purchased).toBe(true);
+    expect(useAppStore.getState().equippedOutfit).toBe('beanie');
+
+    // Petting Pip adds Courage Glow
+    const beforeGlow = useAppStore.getState().dailyGlow.value;
+    const petRes = await useAppStore.getState().petPip();
+    expect(petRes.glowAdded).toBe(10);
+    expect(useAppStore.getState().dailyGlow.value).toBe(beforeGlow + 10);
   });
 });

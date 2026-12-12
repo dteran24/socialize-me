@@ -10,20 +10,24 @@ import Svg, {
 } from 'react-native-svg';
 
 import { colors, radius, shadows, spacing, typography } from '@/theme/tokens';
-import { PipGrowthStage, PipMood } from '@/types/models';
+import { PipGrowthStage, PipMood, PipOutfitId } from '@/types/models';
 
 export interface PipMascotProps {
   mood?: PipMood;
   stage?: PipGrowthStage;
+  outfit?: PipOutfitId;
   size?: number;
   speech?: string;
+  showBackdrop?: boolean;
 }
 
 export function PipMascot({
   mood = 'encouraging',
   stage = 1,
+  outfit = 'none',
   size = 128,
   speech,
+  showBackdrop = true,
 }: PipMascotProps) {
   const showSparkles = mood === 'celebrating' || mood === 'proud';
   const showCalmWaves = mood === 'calm';
@@ -46,14 +50,18 @@ export function PipMascot({
         accessibilityLabel={`Pip the Fox feeling ${mood}, stage ${stage}`}
       >
         {/* Stage 4: Radiant golden aura behind Pip */}
-        {stage >= 4 ? (
-          <G>
-            <Circle cx="80" cy="84" r="68" fill="#FCF0D2" opacity={0.75} />
-            <Circle cx="80" cy="84" r="56" fill="#FBE3AF" opacity={0.65} />
-          </G>
-        ) : (
-          <Circle cx="80" cy="88" r="56" fill="#F4EFE6" />
-        )}
+        {showBackdrop ? (
+          stage >= 4 ? (
+            <G>
+              <Circle cx="80" cy="84" r="68" fill="#FCF0D2" opacity={0.75} />
+              <Circle cx="80" cy="84" r="56" fill="#FBE3AF" opacity={0.65} />
+            </G>
+          ) : (
+            <Circle cx="80" cy="88" r="56" fill="#F4EFE6" />
+          )
+        ) : stage >= 4 ? (
+          <Circle cx="80" cy="84" r="58" fill="#FBE3AF" opacity={0.45} />
+        ) : null}
 
         {/* Calm breathing rings */}
         {showCalmWaves ? (
@@ -366,6 +374,99 @@ export function PipMascot({
               fill={colors.gold}
               transform="rotate(45 135 65)"
             />
+          </G>
+        ) : null}
+
+        {/* Outfit: Autumn Scarf */}
+        {outfit === 'scarf' ? (
+          <G>
+            <Path
+              d="M 48 110 Q 80 123 112 110 L 109 121 Q 80 133 51 121 Z"
+              fill={colors.tealBlue}
+            />
+            <Path
+              d="M 60 115 L 60 124 M 74 118 L 74 127 M 88 118 L 88 127 M 100 115 L 100 124"
+              stroke="#FFFDF9"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+            <Path
+              d="M 94 118 L 106 118 L 109 138 L 96 138 Z"
+              fill={colors.tealBlue}
+            />
+            <Path
+              d="M 96 126 L 107 126 M 96 133 L 108 133"
+              stroke="#FFFDF9"
+              strokeWidth="2"
+            />
+          </G>
+        ) : null}
+
+        {/* Outfit: Curious Specs (Round Gold Glasses) */}
+        {outfit === 'glasses' ? (
+          <G>
+            <Circle
+              cx="63"
+              cy="75"
+              r="11.5"
+              fill="#FFFFFF"
+              fillOpacity={0.22}
+              stroke={colors.goldLip}
+              strokeWidth="2.6"
+            />
+            <Circle
+              cx="97"
+              cy="75"
+              r="11.5"
+              fill="#FFFFFF"
+              fillOpacity={0.22}
+              stroke={colors.goldLip}
+              strokeWidth="2.6"
+            />
+            <Path
+              d="M 74.5 75 Q 80 72 85.5 75"
+              stroke={colors.goldLip}
+              strokeWidth="2.6"
+              fill="none"
+            />
+          </G>
+        ) : null}
+
+        {/* Outfit: Cozy Beanie */}
+        {outfit === 'beanie' ? (
+          <G>
+            <Path
+              d="M 52 50 C 56 29, 104 29, 108 50 Z"
+              fill={colors.emerald}
+            />
+            <Rect
+              x="50"
+              y="46"
+              width="60"
+              height="9"
+              rx="4.5"
+              fill={colors.emeraldLip}
+            />
+            <Circle cx="80" cy="30" r="6" fill="#FFFDF9" />
+          </G>
+        ) : null}
+
+        {/* Outfit: Meadow Flower Crown */}
+        {outfit === 'flower_crown' ? (
+          <G>
+            <Path
+              d="M 48 52 Q 80 42 112 52"
+              stroke={colors.emerald}
+              strokeWidth="4"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <Circle cx="58" cy="49" r="5" fill={colors.lavender} />
+            <Circle cx="58" cy="49" r="2" fill={colors.gold} />
+            <Circle cx="80" cy="45" r="5.5" fill="#FFFDF9" stroke={colors.border} strokeWidth="1" />
+            <Circle cx="80" cy="45" r="2.2" fill={colors.gold} />
+            <Circle cx="102" cy="49" r="5" fill="#F49B86" />
+            <Circle cx="102" cy="49" r="2" fill={colors.gold} />
           </G>
         ) : null}
 

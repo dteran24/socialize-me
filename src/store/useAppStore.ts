@@ -2,6 +2,11 @@ import { create } from 'zustand';
 
 import { getNodeById } from '@/data/curriculum';
 import {
+  getNextDenUpgrade,
+  INITIAL_DEN_STATE,
+  PIP_OUTFITS,
+} from '@/data/denCatalog';
+import {
   createDailyQuests,
   createInitialStreakState,
   ensureTodayQuests,
@@ -20,12 +25,16 @@ import {
   AppStateSnapshot,
   CognitiveTrapId,
   CURRENT_SCHEMA_VERSION,
+  DailyGlowState,
+  DenItemLevel,
+  DenSlotId,
   EarnedBadge,
   FearLadderItem,
   FocusArea,
   MiniSpinAnswer,
   MiniSpinEntry,
   MissionLog,
+  PipOutfitId,
   ReminderSettings,
   RuminationReleaseEntry,
   ThoughtReframeEntry,
@@ -39,6 +48,32 @@ export function setStorageRepository(repo: StorageRepository): void {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function ensureTodayGlow(
+  glow: DailyGlowState | undefined,
+  todayKey: string,
+): DailyGlowState {
+  if (glow && glow.dateKey === todayKey) {
+    return glow;
+  }
+  return {
+    dateKey: todayKey,
+    value: 15, // Pip starts each morning gently rested
+    petsToday: 0,
+  };
+}
+
+function addGlow(
+  glow: DailyGlowState | undefined,
+  todayKey: string,
+  amount: number,
+): DailyGlowState {
+  const today = ensureTodayGlow(glow, todayKey);
+  return {
+    ...today,
+    value: Math.min(100, today.value + amount),
+  };
 }
 
 export function createInitialSnapshot(
@@ -57,6 +92,15 @@ export function createInitialSnapshot(
       createdAt: nowIso,
     },
     xp: 0,
+    acorns: 25,
+    den: { ...INITIAL_DEN_STATE },
+    ownedOutfits: ['none'],
+    equippedOutfit: 'none',
+    dailyGlow: {
+      dateKey: todayKey,
+      value: 20,
+      petsToday: 0,
+    },
     completedNodeIds: [],
     missionLogs: [],
     miniSpinHistory: [],
@@ -104,6 +148,7 @@ export interface MissionCompletionInput {
 export interface ActivityRewardSummary {
   xpEarned: number;
   bonusXp: number;
+  acornsEarned: number;
   newBadges: EarnedBadge[];
   shieldsUsed: number;
   shieldEarned: boolean;
@@ -142,6 +187,17 @@ interface AppStoreState extends AppStateSnapshot {
     friendPerspective: string;
     nextSmallKindness: string;
   }) => Promise<ActivityRewardSummary>;
+  buyOrUpgradeDenSlot: (slotId: DenSlotId) => Promise<{
+    ok: boolean;
+    newLevel?: DenItemLevel;
+    reason?: string;
+  }>;
+  buyOrEquipOutfit: (outfitId: PipOutfitId) => Promise<{
+    ok: boolean;
+    purchased?: boolean;
+    reason?: string;
+  }>;
+  petPip: () => Promise<{ glowAdded: number }>;
   updateReminders: (reminders: ReminderSettings) => Promise<void>;
   resetAllProgress: () => Promise<void>;
 }
@@ -151,6 +207,11 @@ function extractSnapshot(state: AppStoreState): AppStateSnapshot {
     schemaVersion: state.schemaVersion,
     profile: state.profile,
     xp: state.xp,
+    acorns: state.acorns,
+    den: state.den,
+    ownedOutfits: state.ownedOutfits,
+    equippedOutfit: state.equippedOutfit,
+    dailyGlow: state.dailyGlow,
     completedNodeIds: state.completedNodeIds,
     missionLogs: state.missionLogs,
     miniSpinHistory: state.miniSpinHistory,
@@ -181,9 +242,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const saved = await activeRepository.load();
     const todayKey = toDateKey();
     if (saved) {
+      const base = createInitialSnapshot();
       set({
-        ...createInitialSnapshot(),
+        ...base,
         ...saved,
+        acorns: typeof saved.acorns === 'number' ? saved.acorns : base.acorns,
+        den: { ...INITIAL_DEN_STATE, ...(saved.den ?? {}) },
+        ownedOutfits:
+          Array.isArray(saved.ownedOutfits) && saved.ownedOutfits.length > 0
+            ? saved.ownedOutfits
+            : ['none'],
+        equippedOutfit: saved.equippedOutfit ?? 'none',
+        dailyGlow: ensureTodayGlow(saved.dailyGlow, todayKey),
         dailyQuests: ensureTodayQuests(saved.dailyQuests ?? [], todayKey),
         hydrated: true,
       });
@@ -236,6 +306,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         current.fearLadder.length > 0 ? current.fearLadder : seededLadder,
       reminders: input.reminders ?? current.reminders,
       dailyQuests: ensureTodayQuests(current.dailyQuests, todayKey),
+      dailyGlow: ensureTodayGlow(current.dailyGlow, todayKey),
     };
 
     set({ ...nextSnapshot, hydrated: true });
@@ -249,6 +320,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const node = getNodeById(nodeId);
     const alreadyDone = current.completedNodeIds.includes(nodeId);
     const xpEarned = alreadyDone ? 10 : (node?.xpReward ?? 20);
+    const acornsEarned = alreadyDone ? 5 : 15;
 
     const completedNodeIds = alreadyDone
       ? current.completedNodeIds
@@ -260,10 +332,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       todayKey,
       'complete_node',
     );
+    const questAcorns = questRes.bonusXp > 0 ? 10 : 0;
 
     const draft: AppStateSnapshot = {
       ...extractSnapshot(current),
       xp: current.xp + xpEarned + questRes.bonusXp,
+      acorns: current.acorns + acornsEarned + questAcorns,
+      dailyGlow: addGlow(current.dailyGlow, todayKey, 25),
       completedNodeIds,
       streak: streakRes.streak,
       dailyQuests: questRes.quests,
@@ -281,6 +356,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return {
       xpEarned,
       bonusXp: questRes.bonusXp,
+      acornsEarned: acornsEarned + questAcorns,
       newBadges,
       shieldsUsed: streakRes.shieldsUsed,
       shieldEarned: streakRes.shieldEarned,
@@ -297,6 +373,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const xpEarned = input.usedSmallerStep
       ? Math.max(20, Math.round(baseXp * 0.85))
       : baseXp;
+    const baseAcorns = input.usedSmallerStep ? 20 : 25;
 
     const log: MissionLog = {
       id: makeId('mission'),
@@ -337,30 +414,32 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       : current.fearLadder;
 
     const streakRes = recordDailyActivity(current.streak, todayKey);
-    let questRes = incrementDailyQuest(
+    const missionQuestRes = incrementDailyQuest(
       current.dailyQuests,
       todayKey,
       'log_mission',
     );
-    let bonusXp = questRes.bonusXp;
-    if (input.nodeId) {
-      const nodeQuestRes = incrementDailyQuest(
-        questRes.quests,
-        todayKey,
-        'complete_node',
-      );
-      questRes = nodeQuestRes;
-      bonusXp += nodeQuestRes.bonusXp;
-    }
+    const nodeQuestRes = incrementDailyQuest(
+      missionQuestRes.quests,
+      todayKey,
+      'complete_node',
+    );
+    const bonusXp = missionQuestRes.bonusXp + nodeQuestRes.bonusXp;
+    const questAcorns =
+      (missionQuestRes.bonusXp > 0 ? 10 : 0) +
+      (nodeQuestRes.bonusXp > 0 ? 10 : 0);
+    const acornsEarned = baseAcorns + questAcorns;
 
     const draft: AppStateSnapshot = {
       ...extractSnapshot(current),
       xp: current.xp + xpEarned + bonusXp,
+      acorns: current.acorns + acornsEarned,
+      dailyGlow: addGlow(current.dailyGlow, todayKey, 45),
       completedNodeIds,
       missionLogs: [log, ...current.missionLogs],
       fearLadder,
       streak: streakRes.streak,
-      dailyQuests: questRes.quests,
+      dailyQuests: nodeQuestRes.quests,
     };
 
     const newBadges = evaluateNewBadges(draft, nowIso);
@@ -375,6 +454,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return {
       xpEarned,
       bonusXp,
+      acornsEarned,
       newBadges,
       shieldsUsed: streakRes.shieldsUsed,
       shieldEarned: streakRes.shieldEarned,
@@ -441,6 +521,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const todayKey = toDateKey();
     const current = get();
     const xpEarned = 15;
+    const baseAcorns = 10;
 
     const streakRes = recordDailyActivity(current.streak, todayKey);
     const questRes = incrementDailyQuest(
@@ -448,10 +529,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       todayKey,
       'use_toolkit',
     );
+    const acornsEarned = baseAcorns + (questRes.bonusXp > 0 ? 10 : 0);
 
     const draft: AppStateSnapshot = {
       ...extractSnapshot(current),
       xp: current.xp + xpEarned + questRes.bonusXp,
+      acorns: current.acorns + acornsEarned,
+      dailyGlow: addGlow(current.dailyGlow, todayKey, 20),
       resetCount: current.resetCount + 1,
       streak: streakRes.streak,
       dailyQuests: questRes.quests,
@@ -469,6 +553,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return {
       xpEarned,
       bonusXp: questRes.bonusXp,
+      acornsEarned,
       newBadges,
       shieldsUsed: streakRes.shieldsUsed,
       shieldEarned: streakRes.shieldEarned,
@@ -480,6 +565,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const todayKey = toDateKey();
     const current = get();
     const xpEarned = 20;
+    const baseAcorns = 12;
 
     const entry: ThoughtReframeEntry = {
       id: makeId('reframe'),
@@ -496,10 +582,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       todayKey,
       'use_toolkit',
     );
+    const acornsEarned = baseAcorns + (questRes.bonusXp > 0 ? 10 : 0);
 
     const draft: AppStateSnapshot = {
       ...extractSnapshot(current),
       xp: current.xp + xpEarned + questRes.bonusXp,
+      acorns: current.acorns + acornsEarned,
+      dailyGlow: addGlow(current.dailyGlow, todayKey, 20),
       reframeEntries: [entry, ...current.reframeEntries],
       streak: streakRes.streak,
       dailyQuests: questRes.quests,
@@ -517,6 +606,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return {
       xpEarned,
       bonusXp: questRes.bonusXp,
+      acornsEarned,
       newBadges,
       shieldsUsed: streakRes.shieldsUsed,
       shieldEarned: streakRes.shieldEarned,
@@ -528,6 +618,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const todayKey = toDateKey();
     const current = get();
     const xpEarned = 20;
+    const baseAcorns = 12;
 
     const entry: RuminationReleaseEntry = {
       id: makeId('rumination'),
@@ -544,10 +635,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       todayKey,
       'use_toolkit',
     );
+    const acornsEarned = baseAcorns + (questRes.bonusXp > 0 ? 10 : 0);
 
     const draft: AppStateSnapshot = {
       ...extractSnapshot(current),
       xp: current.xp + xpEarned + questRes.bonusXp,
+      acorns: current.acorns + acornsEarned,
+      dailyGlow: addGlow(current.dailyGlow, todayKey, 20),
       ruminationEntries: [entry, ...current.ruminationEntries],
       streak: streakRes.streak,
       dailyQuests: questRes.quests,
@@ -565,10 +659,92 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     return {
       xpEarned,
       bonusXp: questRes.bonusXp,
+      acornsEarned,
       newBadges,
       shieldsUsed: streakRes.shieldsUsed,
       shieldEarned: streakRes.shieldEarned,
     };
+  },
+
+  buyOrUpgradeDenSlot: async (slotId) => {
+    const current = get();
+    const currentLevel = current.den[slotId] ?? 0;
+    const nextUpgrade = getNextDenUpgrade(slotId, currentLevel);
+    if (!nextUpgrade) {
+      return { ok: false, reason: 'Already at max level (Lv 3)!' };
+    }
+    if (current.acorns < nextUpgrade.cost) {
+      return {
+        ok: false,
+        reason: `Need ${nextUpgrade.cost - current.acorns} more Acorns.`,
+      };
+    }
+
+    const newLevel = nextUpgrade.level;
+    const nextSnapshot: AppStateSnapshot = {
+      ...extractSnapshot(current),
+      acorns: current.acorns - nextUpgrade.cost,
+      den: {
+        ...current.den,
+        [slotId]: newLevel,
+      },
+    };
+    set({ ...nextSnapshot });
+    await persistSnapshot(nextSnapshot);
+    return { ok: true, newLevel };
+  },
+
+  buyOrEquipOutfit: async (outfitId) => {
+    const current = get();
+    const meta = PIP_OUTFITS.find((o) => o.id === outfitId);
+    if (!meta) return { ok: false, reason: 'Outfit not found.' };
+
+    const alreadyOwned = current.ownedOutfits.includes(outfitId);
+    if (alreadyOwned) {
+      const nextSnapshot: AppStateSnapshot = {
+        ...extractSnapshot(current),
+        equippedOutfit: outfitId,
+      };
+      set({ ...nextSnapshot });
+      await persistSnapshot(nextSnapshot);
+      return { ok: true, purchased: false };
+    }
+
+    if (current.acorns < meta.cost) {
+      return {
+        ok: false,
+        reason: `Need ${meta.cost - current.acorns} more Acorns.`,
+      };
+    }
+
+    const nextSnapshot: AppStateSnapshot = {
+      ...extractSnapshot(current),
+      acorns: current.acorns - meta.cost,
+      ownedOutfits: [...current.ownedOutfits, outfitId],
+      equippedOutfit: outfitId,
+    };
+    set({ ...nextSnapshot });
+    await persistSnapshot(nextSnapshot);
+    return { ok: true, purchased: true };
+  },
+
+  petPip: async () => {
+    const todayKey = toDateKey();
+    const current = get();
+    const todayGlow = ensureTodayGlow(current.dailyGlow, todayKey);
+    const glowAdded = todayGlow.petsToday < 3 ? 10 : 0;
+    const nextGlow: DailyGlowState = {
+      dateKey: todayKey,
+      value: Math.min(100, todayGlow.value + glowAdded),
+      petsToday: todayGlow.petsToday + 1,
+    };
+    const nextSnapshot: AppStateSnapshot = {
+      ...extractSnapshot(current),
+      dailyGlow: nextGlow,
+    };
+    set({ ...nextSnapshot });
+    await persistSnapshot(nextSnapshot);
+    return { glowAdded };
   },
 
   updateReminders: async (reminders) => {

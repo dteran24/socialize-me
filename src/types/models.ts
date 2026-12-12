@@ -55,6 +55,21 @@ export type PipMood =
 
 export type PipGrowthStage = 1 | 2 | 3 | 4;
 
+export type DenSlotId = 'rug' | 'plant' | 'lamp' | 'window' | 'bed';
+
+export type DenItemLevel = 0 | 1 | 2 | 3;
+
+export type DenState = Record<DenSlotId, DenItemLevel>;
+
+export type PipOutfitId = 'none' | 'beanie' | 'glasses' | 'scarf' | 'flower_crown';
+
+export interface DailyGlowState {
+  dateKey: string;
+  /** 0..100 compassionate daily Courage Glow */
+  value: number;
+  petsToday: number;
+}
+
 export type MiniSpinAnswer = 0 | 1 | 2 | 3 | 4;
 
 export interface MiniSpinEntry {
@@ -260,6 +275,11 @@ export interface AppStateSnapshot {
   schemaVersion: number;
   profile: UserProfile;
   xp: number;
+  acorns: number;
+  den: DenState;
+  ownedOutfits: PipOutfitId[];
+  equippedOutfit: PipOutfitId;
+  dailyGlow: DailyGlowState;
   completedNodeIds: string[];
   missionLogs: MissionLog[];
   miniSpinHistory: MiniSpinEntry[];
