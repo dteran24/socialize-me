@@ -47,6 +47,10 @@ export default function RootLayout() {
           name="toolkit/rumination"
           options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
         />
+        <Stack.Screen
+          name="safety"
+          options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
+        />
       </Stack>
     </SafeAreaProvider>
   );
