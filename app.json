@@ -8,9 +8,11 @@
     "scheme": "socialize-me",
     "userInterfaceStyle": "light",
     "ios": {
+      "bundleIdentifier": "com.dteran24.socializeme",
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "com.dteran24.socializeme",
       "adaptiveIcon": {
         "backgroundColor": "#FBF8F3",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
