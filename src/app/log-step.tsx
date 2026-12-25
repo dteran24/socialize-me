@@ -28,6 +28,7 @@ import {
   typography,
 } from '@/theme/tokens';
 import { triggerSelectionHaptic, triggerSuccessHaptic } from '@/utils/haptics';
+import { cancelScheduledNotifications } from '@/utils/notifications';
 
 type LogMode = 'quick' | 'guided';
 type GuidedStage = 'predict' | 'live' | 'debrief';
@@ -103,6 +104,12 @@ export default function LogStepScreen() {
     if (saving) return;
     setSaving(true);
     try {
+      const pendingOutsideId =
+        useAppStore.getState().reminders.smart.pendingOutsideNudgeId;
+      if (pendingOutsideId) {
+        void cancelScheduledNotifications([pendingOutsideId]);
+      }
+
       const summary = await logMissionCompletion({
         ladderItemId: matchedLadderItem?.id,
         title: cleanTitle,
