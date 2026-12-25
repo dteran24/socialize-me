@@ -16,7 +16,12 @@ import { ScreenShell } from '@/components/ScreenShell';
 import { TactileButton } from '@/components/TactileButton';
 import { useAppStore } from '@/store/useAppStore';
 import { colors, radius, shadows, spacing, typography } from '@/theme/tokens';
-import { FOCUS_AREAS, FocusArea, MiniSpinAnswer } from '@/types/models';
+import {
+  FOCUS_AREAS,
+  FocusArea,
+  MiniSpinAnswer,
+  normalizeReminderSettings,
+} from '@/types/models';
 import { triggerSelectionHaptic, triggerSuccessHaptic } from '@/utils/haptics';
 import { scheduleDailyReminder } from '@/utils/notifications';
 
@@ -77,10 +82,15 @@ export default function OnboardingScreen() {
     if (!acceptedDisclaimer || saving) return;
     setSaving(true);
     try {
-      let reminders = { enabled: false, hour: 18, minute: 0 };
+      let reminders = normalizeReminderSettings({ enabled: false, mode: 'daily', hour: 18, minute: 0 });
       if (reminderEnabled && Platform.OS !== 'web') {
         const res = await scheduleDailyReminder(18, 0);
-        reminders = { enabled: res.scheduled, hour: 18, minute: 0 };
+        reminders = normalizeReminderSettings({
+          enabled: res.scheduled,
+          mode: 'daily',
+          hour: 18,
+          minute: 0,
+        });
       }
 
       await completeOnboarding({

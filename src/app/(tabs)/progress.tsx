@@ -118,7 +118,7 @@ export default function ProgressScreen() {
     void triggerSelectionHaptic();
     if (reminders.enabled && Platform.OS !== 'web') {
       const res = await scheduleDailyReminder(hour, minute);
-      await updateReminders({ enabled: res.scheduled, hour, minute });
+      await updateReminders({ ...reminders, enabled: res.scheduled, hour, minute });
       setReminderStatus(
         res.scheduled
           ? `Updated to ${formatReminderTime(hour, minute)}.`

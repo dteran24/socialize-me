@@ -34,6 +34,7 @@ import {
   MiniSpinAnswer,
   MiniSpinEntry,
   MissionLog,
+  normalizeReminderSettings,
   PipOutfitId,
   ReminderSettings,
   RuminationReleaseEntry,
@@ -111,11 +112,12 @@ export function createInitialSnapshot(
     streak: createInitialStreakState(),
     dailyQuests: createDailyQuests(todayKey),
     earnedBadges: [],
-    reminders: {
+    reminders: normalizeReminderSettings({
       enabled: false,
+      mode: 'daily',
       hour: 18,
       minute: 0,
-    },
+    }),
   };
 }
 
@@ -255,6 +257,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         equippedOutfit: saved.equippedOutfit ?? 'none',
         dailyGlow: ensureTodayGlow(saved.dailyGlow, todayKey),
         dailyQuests: ensureTodayQuests(saved.dailyQuests ?? [], todayKey),
+        reminders: normalizeReminderSettings(saved.reminders),
         hydrated: true,
       });
     } else {
@@ -440,6 +443,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       fearLadder,
       streak: streakRes.streak,
       dailyQuests: nodeQuestRes.quests,
+      reminders: current.reminders.smart.pendingOutsideNudgeId
+        ? {
+            ...current.reminders,
+            smart: {
+              ...current.reminders.smart,
+              pendingOutsideNudgeId: null,
+            },
+          }
+        : current.reminders,
     };
 
     const newBadges = evaluateNewBadges(draft, nowIso);

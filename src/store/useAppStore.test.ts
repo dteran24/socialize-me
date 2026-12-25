@@ -92,4 +92,78 @@ describe('useAppStore', () => {
     expect(petRes.glowAdded).toBe(10);
     expect(useAppStore.getState().dailyGlow.value).toBe(beforeGlow + 10);
   });
+
+  it('normalizes legacy v1 reminders without mode or smart fields on hydrate', async () => {
+    const legacySnapshot = {
+      ...createInitialSnapshot(),
+      reminders: {
+        enabled: true,
+        hour: 19,
+        minute: 30,
+      },
+    };
+    await repo.save(legacySnapshot as unknown as ReturnType<typeof createInitialSnapshot>);
+
+    useAppStore.setState({ ...createInitialSnapshot(), hydrated: false });
+    await useAppStore.getState().hydrate();
+
+    const reminders = useAppStore.getState().reminders as unknown as {
+      enabled: boolean;
+      mode: string;
+      hour: number;
+      minute: number;
+      smart: {
+        homeStatus: string;
+        pendingOutsideNudgeId: string | null;
+        pendingHomeNudgeIds: string[];
+      };
+    };
+    expect(reminders.enabled).toBe(true);
+    expect(reminders.mode).toBe('daily');
+    expect(reminders.hour).toBe(19);
+    expect(reminders.minute).toBe(30);
+    expect(reminders.smart.homeStatus).toBe('unconfigured');
+    expect(reminders.smart.pendingOutsideNudgeId).toBeNull();
+    expect(reminders.smart.pendingHomeNudgeIds).toEqual([]);
+  });
+
+  it('clears pendingOutsideNudgeId when logging a mission completion', async () => {
+    await useAppStore.getState().hydrate();
+    const current = useAppStore.getState().reminders as unknown as Record<string, unknown>;
+    useAppStore.setState({
+      reminders: {
+        ...current,
+        mode: 'smart',
+        enabled: true,
+        smart: {
+          homeStatus: 'ready',
+          homeLocation: null,
+          learningSamples: [],
+          presence: 'away',
+          lastEnteredHomeAt: null,
+          lastLeftHomeAt: '2026-12-25T07:15:00.000Z',
+          lastOutsideNudgeDateKey: '2026-12-25',
+          pendingOutsideNudgeId: 'notif-8am',
+          pendingHomeNudgeIds: [],
+        },
+      } as unknown as ReturnType<typeof createInitialSnapshot>['reminders'],
+    });
+
+    await useAppStore.getState().logMissionCompletion({
+      title: 'Said hi to a neighbor',
+      usedSmallerStep: false,
+      expectedSuds: 40,
+      actualSuds: 20,
+      fearedPrediction: 'Awkward silence',
+      beliefBefore: 60,
+      beliefAfter: 20,
+      droppedSafetyBehavior: 'Looking at phone',
+      realityOutcome: 'Friendly wave back',
+    });
+
+    const updatedReminders = useAppStore.getState().reminders as unknown as {
+      smart: { pendingOutsideNudgeId: string | null };
+    };
+    expect(updatedReminders.smart.pendingOutsideNudgeId).toBeNull();
+  });
 });
