@@ -2,7 +2,11 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 
-import { HOME_RADIUS_METERS, recordNightSample } from '@/domain/homeLearning';
+import {
+  HOME_RADIUS_METERS,
+  isNighttimeHour,
+  recordNightSample,
+} from '@/domain/homeLearning';
 import {
   computeHomeNudgeScheduleDates,
   evaluateGeofenceEnter,
@@ -138,6 +142,7 @@ export async function startHomeLearning(): Promise<{
         distanceInterval: 100,
         timeInterval: 30 * 60 * 1000,
         deferredUpdatesInterval: 30 * 60 * 1000,
+        pausesUpdatesAutomatically: true,
         showsBackgroundLocationIndicator: false,
         foregroundService: {
           notificationTitle: 'Socialize Me',
@@ -261,6 +266,32 @@ export interface LearningLocationSample {
   timestamp: number;
 }
 
+async function patchSmartRemindersAtomically(
+  repo: StorageRepository,
+  expectedHomeStatus: 'learning' | 'ready',
+  buildNextSmart: (
+    latestSmart: ReturnType<typeof normalizeReminderSettings>['smart'],
+  ) => ReturnType<typeof normalizeReminderSettings>['smart'],
+): Promise<void> {
+  const latest = await repo.load();
+  if (!latest) return;
+  const latestReminders = normalizeReminderSettings(latest.reminders);
+  if (
+    !latestReminders.enabled ||
+    latestReminders.mode !== 'smart' ||
+    latestReminders.smart.homeStatus !== expectedHomeStatus
+  ) {
+    return;
+  }
+  await repo.save({
+    ...latest,
+    reminders: {
+      ...latestReminders,
+      smart: buildNextSmart(latestReminders.smart),
+    },
+  });
+}
+
 export async function handleLearningLocations(
   locations: LearningLocationSample[],
   repo: StorageRepository = defaultStorageRepository,
@@ -283,6 +314,7 @@ export async function handleLearningLocations(
   let anyAccepted = false;
 
   for (const loc of locations) {
+    if (!loc?.coords) continue;
     const res = recordNightSample(samples, {
       latitude: loc.coords.latitude,
       longitude: loc.coords.longitude,
@@ -302,6 +334,15 @@ export async function handleLearningLocations(
   if (!anyAccepted && !learnedHome) return;
 
   if (learnedHome) {
+    const geoRes = await startHomeGeofencing(learnedHome);
+    if (!geoRes.ok) {
+      await patchSmartRemindersAtomically(repo, 'learning', (latestSmart) => ({
+        ...latestSmart,
+        learningSamples: samples,
+      }));
+      return;
+    }
+
     try {
       const started =
         await Location.hasStartedLocationUpdatesAsync(HOME_LEARNING_TASK);
@@ -312,39 +353,27 @@ export async function handleLearningLocations(
       // Ignore stop errors
     }
 
-    await startHomeGeofencing(learnedHome);
     const now = new Date();
     const homeNudgeDates = computeHomeNudgeScheduleDates(now);
     const homeNudgeIds = await scheduleSmartHomeNudgeBatch(homeNudgeDates);
 
-    await repo.save({
-      ...snapshot,
-      reminders: {
-        ...reminders,
-        smart: {
-          ...reminders.smart,
-          homeStatus: 'ready',
-          homeLocation: learnedHome,
-          learningSamples: [],
-          presence: 'home',
-          lastEnteredHomeAt: now.toISOString(),
-          pendingHomeNudgeIds: homeNudgeIds,
-        },
-      },
-    });
+    await patchSmartRemindersAtomically(repo, 'learning', (latestSmart) => ({
+      ...latestSmart,
+      homeStatus: 'ready',
+      homeLocation: learnedHome,
+      learningSamples: [],
+      presence: 'home',
+      lastEnteredHomeAt: now.toISOString(),
+      lastHomeNudgeBatchAt: now.toISOString(),
+      pendingHomeNudgeIds: homeNudgeIds,
+    }));
     return;
   }
 
-  await repo.save({
-    ...snapshot,
-    reminders: {
-      ...reminders,
-      smart: {
-        ...reminders.smart,
-        learningSamples: samples,
-      },
-    },
-  });
+  await patchSmartRemindersAtomically(repo, 'learning', (latestSmart) => ({
+    ...latestSmart,
+    learningSamples: samples,
+  }));
 }
 
 export async function handleGeofenceEvent(
@@ -356,7 +385,13 @@ export async function handleGeofenceEvent(
   if (!snapshot) return;
 
   const reminders = normalizeReminderSettings(snapshot.reminders);
-  if (!reminders.enabled || reminders.mode !== 'smart') return;
+  if (
+    !reminders.enabled ||
+    reminders.mode !== 'smart' ||
+    reminders.smart.homeStatus !== 'ready'
+  ) {
+    return;
+  }
 
   if (eventType === Location.GeofencingEventType.Enter) {
     const decision = evaluateGeofenceEnter(reminders, now);
@@ -370,16 +405,15 @@ export async function handleGeofenceEvent(
       decision.scheduleHomeNudgeDates,
     );
 
-    await repo.save({
-      ...snapshot,
-      reminders: {
-        ...reminders,
-        smart: {
-          ...decision.nextSmart,
-          pendingHomeNudgeIds: scheduledHomeIds,
-        },
-      },
-    });
+    await patchSmartRemindersAtomically(repo, 'ready', (latestSmart) => ({
+      ...latestSmart,
+      ...decision.nextSmart,
+      lastHomeNudgeBatchAt:
+        scheduledHomeIds.length > 0
+          ? now.toISOString()
+          : latestSmart.lastHomeNudgeBatchAt,
+      pendingHomeNudgeIds: scheduledHomeIds,
+    }));
     return;
   }
 
@@ -394,6 +428,7 @@ export async function handleGeofenceEvent(
     await cancelScheduledNotifications(decision.cancelHomeNudgeIds);
 
     let pendingOutsideNudgeId = decision.nextSmart.pendingOutsideNudgeId;
+    let lastOutsideNudgeDateKey = reminders.smart.lastOutsideNudgeDateKey;
     if (decision.outsideNudge) {
       const scheduledId = await scheduleSmartOutsideNudge({
         title: decision.outsideNudge.title,
@@ -404,21 +439,59 @@ export async function handleGeofenceEvent(
             ? decision.outsideNudge.fireAt
             : undefined,
       });
-      if (decision.outsideNudge.mode === 'deferred') {
-        pendingOutsideNudgeId = scheduledId;
+      if (scheduledId) {
+        lastOutsideNudgeDateKey = decision.nextSmart.lastOutsideNudgeDateKey;
+        if (decision.outsideNudge.mode === 'deferred') {
+          pendingOutsideNudgeId = scheduledId;
+        }
       }
     }
 
-    await repo.save({
-      ...snapshot,
-      reminders: {
-        ...reminders,
-        smart: {
-          ...decision.nextSmart,
-          pendingOutsideNudgeId,
-        },
-      },
+    await patchSmartRemindersAtomically(repo, 'ready', (latestSmart) => ({
+      ...latestSmart,
+      ...decision.nextSmart,
+      lastOutsideNudgeDateKey,
+      pendingOutsideNudgeId,
+    }));
+  }
+}
+
+export async function sampleForegroundNightLocationIfLearning(
+  repo: StorageRepository = defaultStorageRepository,
+  now: Date = new Date(),
+): Promise<void> {
+  if (Platform.OS === 'web' || !isNighttimeHour(now.getHours())) return;
+  const snapshot = await repo.load();
+  if (!snapshot) return;
+  const reminders = normalizeReminderSettings(snapshot.reminders);
+  if (
+    !reminders.enabled ||
+    reminders.mode !== 'smart' ||
+    reminders.smart.homeStatus !== 'learning'
+  ) {
+    return;
+  }
+  try {
+    const fg = await Location.getForegroundPermissionsAsync();
+    if (fg.status !== 'granted') return;
+    const pos = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
     });
+    await handleLearningLocations(
+      [
+        {
+          coords: {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          },
+          timestamp: now.getTime(),
+        },
+      ],
+      repo,
+    );
+  } catch {
+    // Best-effort foreground sample during learning
   }
 }
 
@@ -438,16 +511,11 @@ export async function replenishHomeNudgesIfNeeded(
   const dates = computeHomeNudgeScheduleDates(now);
   const ids = await scheduleSmartHomeNudgeBatch(dates);
 
-  await repo.save({
-    ...snapshot,
-    reminders: {
-      ...reminders,
-      smart: {
-        ...reminders.smart,
-        pendingHomeNudgeIds: ids,
-      },
-    },
-  });
+  await patchSmartRemindersAtomically(repo, 'ready', (latestSmart) => ({
+    ...latestSmart,
+    lastHomeNudgeBatchAt: now.toISOString(),
+    pendingHomeNudgeIds: ids,
+  }));
 }
 
 // Register top-level background tasks for iOS/Android headless wakeups

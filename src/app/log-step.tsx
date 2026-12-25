@@ -8,7 +8,7 @@ import {
   Store,
   X,
 } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PipMascot } from '@/components/PipMascot';
@@ -82,6 +82,17 @@ export default function LogStepScreen() {
   const [droppedShield, setDroppedShield] = useState('');
   const [realityOutcome, setRealityOutcome] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const syncedLadderIdRef = useRef<string | null>(matchedLadderItem?.id ?? null);
+  useEffect(() => {
+    if (!matchedLadderItem) return;
+    if (syncedLadderIdRef.current === matchedLadderItem.id) return;
+    syncedLadderIdRef.current = matchedLadderItem.id;
+    setMode('guided');
+    setTitle(matchedLadderItem.title);
+    setExpectedSuds(matchedLadderItem.targetSuds);
+    setActualSuds(Math.max(10, matchedLadderItem.targetSuds - 15));
+  }, [matchedLadderItem]);
 
   // Result state after completion
   const [reward, setReward] = useState<ActivityRewardSummary | null>(null);

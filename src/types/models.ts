@@ -283,6 +283,7 @@ export interface SmartReminderState {
   presence: PresenceState;
   lastEnteredHomeAt: string | null;
   lastLeftHomeAt: string | null;
+  lastHomeNudgeBatchAt: string | null;
   lastOutsideNudgeDateKey: string | null;
   pendingOutsideNudgeId: string | null;
   pendingHomeNudgeIds: string[];
@@ -304,6 +305,7 @@ export function createDefaultSmartReminderState(): SmartReminderState {
     presence: 'unknown',
     lastEnteredHomeAt: null,
     lastLeftHomeAt: null,
+    lastHomeNudgeBatchAt: null,
     lastOutsideNudgeDateKey: null,
     pendingOutsideNudgeId: null,
     pendingHomeNudgeIds: [],
@@ -323,6 +325,10 @@ export function normalizeReminderSettings(
     smart: {
       ...defaultSmart,
       ...(rawSmart ?? {}),
+      lastHomeNudgeBatchAt:
+        typeof rawSmart?.lastHomeNudgeBatchAt === 'string'
+          ? rawSmart.lastHomeNudgeBatchAt
+          : null,
       learningSamples: Array.isArray(rawSmart?.learningSamples)
         ? rawSmart.learningSamples
         : [],

@@ -1,21 +1,34 @@
 import * as Notifications from 'expo-notifications';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { replenishHomeNudgesIfNeeded } from '@/services/locationTasks';
+import {
+  replenishHomeNudgesIfNeeded,
+  sampleForegroundNightLocationIfLearning,
+} from '@/services/locationTasks';
 import { useAppStore } from '@/store/useAppStore';
 import { colors } from '@/theme/tokens';
 import { configureNotificationHandler } from '@/utils/notifications';
 
+interface PendingNotificationRoute {
+  id: string;
+  route: '/log-step' | '/(tabs)/home';
+  ladderItemId?: string;
+}
+
 export default function RootLayout() {
   const router = useRouter();
   const hydrate = useAppStore((s) => s.hydrate);
+  const hydrated = useAppStore((s) => s.hydrated);
+  const onboardingCompleted = useAppStore((s) => s.profile.onboardingCompleted);
   const handledNotificationIdRef = useRef<string | null>(null);
+  const [pendingRoute, setPendingRoute] =
+    useState<PendingNotificationRoute | null>(null);
 
-  const handleNotificationResponse = useCallback(
+  const enqueueNotificationResponse = useCallback(
     (response: Notifications.NotificationResponse | null) => {
       if (!response) return;
       const id = response.notification.request.identifier;
@@ -27,23 +40,42 @@ export default function RootLayout() {
         | undefined;
       if (!data || typeof data.route !== 'string') return;
 
-      if (data.route === '/log-step') {
+      if (data.route === '/log-step' || data.route === '/(tabs)/home') {
         const ladderItemId =
           typeof data.ladderItemId === 'string' ? data.ladderItemId : undefined;
-        router.push({
-          pathname: '/log-step',
-          params: ladderItemId ? { ladderItemId } : undefined,
-        });
-      } else if (data.route === '/(tabs)/home') {
-        router.push('/(tabs)/home');
+        setPendingRoute({ id, route: data.route, ladderItemId });
       }
     },
-    [router],
+    [],
   );
+
+  useEffect(() => {
+    if (!hydrated || !onboardingCompleted || !pendingRoute) return;
+    const target = pendingRoute;
+    setPendingRoute(null);
+    if (target.route === '/log-step') {
+      router.push({
+        pathname: '/log-step',
+        params: target.ladderItemId
+          ? { ladderItemId: target.ladderItemId }
+          : undefined,
+      });
+    } else {
+      router.push('/(tabs)/home');
+    }
+    if (Platform.OS !== 'web') {
+      try {
+        Notifications.clearLastNotificationResponse();
+      } catch {
+        // Ignore if unavailable
+      }
+    }
+  }, [hydrated, onboardingCompleted, pendingRoute, router]);
 
   useEffect(() => {
     configureNotificationHandler();
     void (async () => {
+      await sampleForegroundNightLocationIfLearning();
       await replenishHomeNudgesIfNeeded();
       await hydrate();
     })();
@@ -53,6 +85,7 @@ export default function RootLayout() {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         void (async () => {
+          await sampleForegroundNightLocationIfLearning();
           await replenishHomeNudgesIfNeeded();
           await hydrate();
         })();
@@ -63,17 +96,20 @@ export default function RootLayout() {
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    void Notifications.getLastNotificationResponseAsync()
-      .then((last) => handleNotificationResponse(last))
-      .catch(() => {});
+    try {
+      const last = Notifications.getLastNotificationResponse();
+      enqueueNotificationResponse(last);
+    } catch {
+      // Ignore if unavailable
+    }
 
     const sub = Notifications.addNotificationResponseReceivedListener(
       (response) => {
-        handleNotificationResponse(response);
+        enqueueNotificationResponse(response);
       },
     );
     return () => sub.remove();
-  }, [handleNotificationResponse]);
+  }, [enqueueNotificationResponse]);
 
   return (
     <SafeAreaProvider>

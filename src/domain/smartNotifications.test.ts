@@ -34,6 +34,7 @@ function makeSmartReminders(
       presence: 'home',
       lastEnteredHomeAt: '2026-12-24T18:00:00.000Z',
       lastLeftHomeAt: null,
+      lastHomeNudgeBatchAt: null,
       lastOutsideNudgeDateKey: null,
       pendingOutsideNudgeId: null,
       pendingHomeNudgeIds: ['home-1', 'home-2', 'home-3', 'home-4', 'home-5', 'home-6'],
@@ -276,5 +277,27 @@ describe('smartNotifications', () => {
       pendingHomeNudgeIds: [],
     });
     expect(shouldReplenishHomeNudges(awayState.smart, now)).toBe(false);
+
+    // Day 25 at home, but batch was just replenished on Day 21 -> must NOT replenish again
+    const recentlyReplenished = makeSmartReminders({
+      presence: 'home',
+      lastEnteredHomeAt: new Date(2026, 11, 1, 12, 0, 0).toISOString(),
+      lastHomeNudgeBatchAt: new Date(2026, 11, 22, 12, 0, 0).toISOString(),
+      pendingHomeNudgeIds: ['1', '2', '3', '4', '5', '6'],
+    });
+    expect(shouldReplenishHomeNudges(recentlyReplenished.smart, now)).toBe(false);
+  });
+
+  it('clears lastOutsideNudgeDateKey when returning home before a deferred 08:00 nudge fires', () => {
+    const reminders = makeSmartReminders({
+      presence: 'away',
+      lastOutsideNudgeDateKey: '2026-12-25',
+      pendingOutsideNudgeId: 'deferred-8am',
+    });
+    const now = new Date(2026, 11, 25, 7, 45, 0);
+
+    const res = evaluateGeofenceEnter(reminders, now);
+    expect(res.cancelOutsideNudgeId).toBe('deferred-8am');
+    expect(res.nextSmart.lastOutsideNudgeDateKey).toBeNull();
   });
 });

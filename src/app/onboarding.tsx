@@ -397,6 +397,7 @@ export default function OnboardingScreen() {
               setShowLocationDisclosure(false);
               void finishOnboardingWithReminders('daily');
             }}
+            onDismiss={() => setShowLocationDisclosure(false)}
           />
 
           <Pressable

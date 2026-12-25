@@ -9,19 +9,21 @@ interface LocationDisclosureModalProps {
   visible: boolean;
   onAccept: () => void;
   onDecline: () => void;
+  onDismiss?: () => void;
 }
 
 export function LocationDisclosureModal({
   visible,
   onAccept,
   onDecline,
+  onDismiss,
 }: LocationDisclosureModalProps) {
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onDecline}
+      onRequestClose={onDismiss ?? onDecline}
     >
       <View style={styles.backdrop}>
         <View style={styles.card}>

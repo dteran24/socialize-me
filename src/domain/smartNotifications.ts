@@ -81,9 +81,13 @@ export function shouldReplenishHomeNudges(
   if (smart.pendingHomeNudgeIds.length < HOME_NUDGE_REPLENISH_THRESHOLD) {
     return true;
   }
-  if (smart.lastEnteredHomeAt) {
-    const enteredMs = Date.parse(smart.lastEnteredHomeAt);
-    if (Number.isFinite(enteredMs) && now.getTime() - enteredMs >= REPLENISH_AFTER_DAYS_MS) {
+  const batchRefIso = smart.lastHomeNudgeBatchAt ?? smart.lastEnteredHomeAt;
+  if (batchRefIso) {
+    const batchMs = Date.parse(batchRefIso);
+    if (
+      Number.isFinite(batchMs) &&
+      now.getTime() - batchMs >= REPLENISH_AFTER_DAYS_MS
+    ) {
       return true;
     }
   }
@@ -100,12 +104,20 @@ export function evaluateGeofenceEnter(
   const scheduleHomeNudgeDates = shouldSchedule
     ? computeHomeNudgeScheduleDates(now)
     : [];
+  const canceledBeforeDaytime =
+    cancelOutsideNudgeId !== null && now.getHours() < DAYTIME_START_HOUR;
 
   return {
     nextSmart: {
       ...reminders.smart,
       presence: 'home',
       lastEnteredHomeAt: now.toISOString(),
+      lastHomeNudgeBatchAt: shouldSchedule
+        ? now.toISOString()
+        : reminders.smart.lastHomeNudgeBatchAt,
+      lastOutsideNudgeDateKey: canceledBeforeDaytime
+        ? null
+        : reminders.smart.lastOutsideNudgeDateKey,
       pendingOutsideNudgeId: null,
       pendingHomeNudgeIds: [],
     },

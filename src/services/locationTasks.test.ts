@@ -239,4 +239,87 @@ describe('locationTasks', () => {
     expect(captureRes.ok).toBe(false);
     expect(captureRes.reason).toBeTruthy();
   });
+
+  it('does not burn lastOutsideNudgeDateKey if scheduleSmartOutsideNudge returns null', async () => {
+    mockScheduleSmartOutsideNudge.mockResolvedValueOnce(null);
+    const initial = createInitialSnapshot();
+    initial.reminders = normalizeReminderSettings({
+      enabled: true,
+      mode: 'smart',
+      hour: 18,
+      minute: 0,
+      smart: {
+        ...initial.reminders.smart,
+        homeStatus: 'ready',
+        presence: 'home',
+        lastEnteredHomeAt: '2026-12-24T20:00:00.000Z',
+        pendingHomeNudgeIds: ['h1'],
+      },
+    });
+    await repo.save(initial);
+
+    await handleGeofenceEvent(2, repo, new Date(2026, 11, 25, 14, 0, 0));
+    const saved = await repo.load();
+    expect(saved?.reminders.smart.lastOutsideNudgeDateKey).toBeNull();
+  });
+
+  it('ignores geofence events when homeStatus is not ready', async () => {
+    const initial = createInitialSnapshot();
+    initial.reminders = normalizeReminderSettings({
+      enabled: true,
+      mode: 'smart',
+      hour: 18,
+      minute: 0,
+      smart: {
+        ...initial.reminders.smart,
+        homeStatus: 'learning',
+        presence: 'home',
+      },
+    });
+    await repo.save(initial);
+
+    await handleGeofenceEvent(2, repo, new Date(2026, 11, 25, 14, 0, 0));
+    expect(mockScheduleSmartOutsideNudge).not.toHaveBeenCalled();
+    const saved = await repo.load();
+    expect(saved?.reminders.smart.presence).toBe('home');
+  });
+
+  it('keeps learning state if startHomeGeofencing fails after 2 nights', async () => {
+    mockStartGeofencingAsync.mockRejectedValueOnce(new Error('geofence failed'));
+    const initial = createInitialSnapshot();
+    initial.reminders = normalizeReminderSettings({
+      enabled: true,
+      mode: 'smart',
+      hour: 18,
+      minute: 0,
+      smart: {
+        ...initial.reminders.smart,
+        homeStatus: 'learning',
+        learningSamples: [
+          {
+            latitude: 37.7749,
+            longitude: -122.4194,
+            timestamp: new Date(2026, 11, 25, 23, 0, 0).toISOString(),
+            nightKey: '2026-12-25',
+          },
+        ],
+      },
+    });
+    await repo.save(initial);
+
+    await handleLearningLocations(
+      [
+        {
+          coords: { latitude: 37.775, longitude: -122.4193, accuracy: 15 },
+          timestamp: new Date(2026, 11, 26, 23, 30, 0).getTime(),
+        },
+      ],
+      repo,
+    );
+
+    const saved = await repo.load();
+    expect(saved?.reminders.smart.homeStatus).toBe('learning');
+    expect(mockStopLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(mockScheduleSmartHomeNudgeBatch).not.toHaveBeenCalled();
+  });
 });

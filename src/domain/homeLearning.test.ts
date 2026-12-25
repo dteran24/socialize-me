@@ -58,6 +58,24 @@ describe('homeLearning', () => {
     expect(noisy.accepted).toBe(false);
     expect(noisy.samples).toHaveLength(0);
     expect(noisy.learnedHome).toBeNull();
+
+    const negativeAcc = recordNightSample([], {
+      latitude: 37.7749,
+      longitude: -122.4194,
+      accuracy: -1,
+      timestamp: new Date(2026, 11, 25, 23, 0, 0),
+    });
+    expect(negativeAcc.accepted).toBe(false);
+    expect(negativeAcc.samples).toHaveLength(0);
+
+    const nanAcc = recordNightSample([], {
+      latitude: 37.7749,
+      longitude: -122.4194,
+      accuracy: Number.NaN,
+      timestamp: new Date(2026, 11, 25, 23, 0, 0),
+    });
+    expect(nanAcc.accepted).toBe(false);
+    expect(nanAcc.samples).toHaveLength(0);
   });
 
   it('counts multiple readings on the same night as 1 night and does not lock in Home yet', () => {

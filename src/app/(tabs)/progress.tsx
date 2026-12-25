@@ -94,6 +94,9 @@ export default function ProgressScreen() {
   >([2, 2, 2]);
   const [reminderStatus, setReminderStatus] = useState<string | null>(null);
   const [showLocationDisclosure, setShowLocationDisclosure] = useState(false);
+  const [disclosureIntent, setDisclosureIntent] = useState<
+    'smart' | 'set_home_now'
+  >('smart');
   const [needsLocationSettings, setNeedsLocationSettings] = useState(false);
   const [busySmartAction, setBusySmartAction] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -155,10 +158,6 @@ export default function ProgressScreen() {
           );
           return;
         }
-        const now = new Date();
-        const homeIds = await scheduleSmartHomeNudgeBatch(
-          computeHomeNudgeScheduleDates(now),
-        );
         await updateReminders({
           ...reminders,
           enabled: true,
@@ -166,8 +165,9 @@ export default function ProgressScreen() {
           smart: {
             ...reminders.smart,
             homeStatus: 'ready',
+            presence: 'unknown',
             pendingOutsideNudgeId: null,
-            pendingHomeNudgeIds: homeIds,
+            pendingHomeNudgeIds: [],
           },
         });
         setReminderStatus('Smart Reminders active using your saved Home.');
@@ -220,6 +220,7 @@ export default function ProgressScreen() {
     if (reminders.mode === 'smart') {
       const perm = await getSmartLocationPermissionStatus();
       if (!perm.granted) {
+        setDisclosureIntent('smart');
         setShowLocationDisclosure(true);
         return;
       }
@@ -239,8 +240,11 @@ export default function ProgressScreen() {
     }
   };
 
-  const handleSelectMode = async (mode: ReminderMode) => {
-    if (mode === reminders.mode) return;
+  const handleSelectMode = async (
+    mode: ReminderMode,
+    forceEnableDaily: boolean = false,
+  ) => {
+    if (mode === reminders.mode && !forceEnableDaily) return;
     void triggerSelectionHaptic();
     setReminderStatus(null);
     setNeedsLocationSettings(false);
@@ -253,7 +257,7 @@ export default function ProgressScreen() {
           : []),
         ...reminders.smart.pendingHomeNudgeIds,
       ]);
-      if (reminders.enabled && Platform.OS !== 'web') {
+      if ((reminders.enabled || forceEnableDaily) && Platform.OS !== 'web') {
         const res = await scheduleDailyReminder(
           reminders.hour,
           reminders.minute,
@@ -274,40 +278,64 @@ export default function ProgressScreen() {
             : (res.reason ?? null),
         );
       } else {
-        await updateReminders({ ...reminders, mode: 'daily' });
+        await updateReminders({
+          ...reminders,
+          mode: 'daily',
+          smart: {
+            ...reminders.smart,
+            pendingOutsideNudgeId: null,
+            pendingHomeNudgeIds: [],
+          },
+        });
       }
       return;
     }
 
     const perm = await getSmartLocationPermissionStatus();
     if (!perm.granted) {
+      setDisclosureIntent('smart');
       setShowLocationDisclosure(true);
       return;
     }
     await activateSmartReminders();
   };
 
-  const handleSetHomeNow = async () => {
+  const handleSetHomeNow = async (requestPermissions: boolean = false) => {
     setBusySmartAction(true);
     setReminderStatus(null);
     setNeedsLocationSettings(false);
     try {
-      const perm = await getSmartLocationPermissionStatus();
-      if (!perm.granted) {
-        setShowLocationDisclosure(true);
+      const notifGranted = await requestNotificationPermission();
+      if (!notifGranted) {
+        setReminderStatus('Notification permission was not granted.');
         return;
       }
+
+      const perm = requestPermissions
+        ? await requestSmartLocationPermissions()
+        : await getSmartLocationPermissionStatus();
+      if (!perm.granted) {
+        if (requestPermissions) {
+          setNeedsLocationSettings(true);
+          setReminderStatus(
+            perm.reason ??
+              'Allow "Always" location in Settings for Smart Reminders.',
+          );
+        } else {
+          setDisclosureIntent('set_home_now');
+          setShowLocationDisclosure(true);
+        }
+        return;
+      }
+
+      await cancelAllReminders();
+
       const res = await captureCurrentLocationAsHome();
       if (!res.ok || !res.home) {
         setReminderStatus(res.reason ?? 'Could not save current location.');
         return;
       }
-      await cancelScheduledNotifications([
-        ...(reminders.smart.pendingOutsideNudgeId
-          ? [reminders.smart.pendingOutsideNudgeId]
-          : []),
-        ...reminders.smart.pendingHomeNudgeIds,
-      ]);
+
       const now = new Date();
       const homeIds = await scheduleSmartHomeNudgeBatch(
         computeHomeNudgeScheduleDates(now),
@@ -323,6 +351,7 @@ export default function ProgressScreen() {
           learningSamples: [],
           presence: 'home',
           lastEnteredHomeAt: now.toISOString(),
+          lastHomeNudgeBatchAt: now.toISOString(),
           pendingOutsideNudgeId: null,
           pendingHomeNudgeIds: homeIds,
         },
@@ -339,7 +368,17 @@ export default function ProgressScreen() {
   const handleRelearnHome = async () => {
     setBusySmartAction(true);
     setReminderStatus(null);
+    setNeedsLocationSettings(false);
     try {
+      const perm = await getSmartLocationPermissionStatus();
+      if (!perm.granted) {
+        setNeedsLocationSettings(true);
+        setReminderStatus(
+          'Allow "Always" location in Settings before re-learning Home.',
+        );
+        return;
+      }
+
       await stopAllLocationTasks();
       await cancelScheduledNotifications([
         ...(reminders.smart.pendingOutsideNudgeId
@@ -760,12 +799,17 @@ export default function ProgressScreen() {
         visible={showLocationDisclosure}
         onAccept={() => {
           setShowLocationDisclosure(false);
-          void activateSmartReminders();
+          if (disclosureIntent === 'set_home_now') {
+            void handleSetHomeNow(true);
+          } else {
+            void activateSmartReminders();
+          }
         }}
         onDecline={() => {
           setShowLocationDisclosure(false);
-          void handleSelectMode('daily');
+          void handleSelectMode('daily', true);
         }}
+        onDismiss={() => setShowLocationDisclosure(false)}
       />
 
       {/* Safety & Crisis Resources Link */}

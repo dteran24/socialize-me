@@ -116,8 +116,11 @@ export function recordNightSample(
   }
 
   if (
-    typeof accuracy === 'number' &&
-    accuracy > MAX_LEARNING_ACCURACY_METERS
+    accuracy !== undefined &&
+    accuracy !== null &&
+    (!Number.isFinite(accuracy) ||
+      accuracy < 0 ||
+      accuracy > MAX_LEARNING_ACCURACY_METERS)
   ) {
     return {
       samples: existingSamples,
