@@ -5,7 +5,6 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import '@/services/locationTasks';
 import { replenishHomeNudgesIfNeeded } from '@/services/locationTasks';
 import { useAppStore } from '@/store/useAppStore';
 import { colors } from '@/theme/tokens';

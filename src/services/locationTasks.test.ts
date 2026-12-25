@@ -1,5 +1,13 @@
 import { Platform } from 'react-native';
 
+import {
+  captureCurrentLocationAsHome,
+  handleGeofenceEvent,
+  handleLearningLocations,
+  HOME_GEOFENCE_TASK,
+  HOME_LEARNING_TASK,
+  startHomeLearning,
+} from '@/services/locationTasks';
 import { InMemoryStorageRepository } from '@/storage/repository';
 import { createInitialSnapshot } from '@/store/useAppStore';
 import { normalizeReminderSettings } from '@/types/models';
@@ -63,15 +71,6 @@ jest.mock('@/utils/notifications', () => ({
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios' },
 }));
-
-import {
-  captureCurrentLocationAsHome,
-  handleGeofenceEvent,
-  handleLearningLocations,
-  HOME_GEOFENCE_TASK,
-  HOME_LEARNING_TASK,
-  startHomeLearning,
-} from '@/services/locationTasks';
 
 describe('locationTasks', () => {
   let repo: InMemoryStorageRepository;

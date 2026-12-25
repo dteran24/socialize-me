@@ -256,11 +256,13 @@ export async function captureCurrentLocationAsHome(): Promise<{
   }
 }
 
+export interface LearningLocationSample {
+  coords: { latitude: number; longitude: number; accuracy?: number | null };
+  timestamp: number;
+}
+
 export async function handleLearningLocations(
-  locations: Array<{
-    coords: { latitude: number; longitude: number; accuracy?: number | null };
-    timestamp: number;
-  }>,
+  locations: LearningLocationSample[],
   repo: StorageRepository = defaultStorageRepository,
 ): Promise<void> {
   if (locations.length === 0) return;
@@ -454,14 +456,7 @@ if (Platform.OS !== 'web') {
     TaskManager.defineTask(HOME_LEARNING_TASK, async ({ data, error }) => {
       if (error || !data) return;
       const payload = data as {
-        locations?: Array<{
-          coords: {
-            latitude: number;
-            longitude: number;
-            accuracy?: number | null;
-          };
-          timestamp: number;
-        }>;
+        locations?: LearningLocationSample[];
       };
       if (Array.isArray(payload.locations)) {
         await handleLearningLocations(payload.locations);

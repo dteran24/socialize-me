@@ -1,4 +1,5 @@
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
 
 const DAILY_REMINDER_MESSAGES = [
@@ -116,7 +117,7 @@ export async function ensureNotificationChannel(): Promise<void> {
   try {
     await Notifications.setNotificationChannelAsync(SMART_REMINDER_CHANNEL_ID, {
       name: 'Smart Reminders',
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: AndroidImportance.DEFAULT,
     });
     channelConfigured = true;
   } catch {
