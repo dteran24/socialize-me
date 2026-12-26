@@ -5,12 +5,15 @@ import {
   ChevronRight,
   Flame,
   Lock,
+  MapPin,
+  RefreshCw,
   RotateCcw,
   Shield,
   ShieldCheck,
 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -20,20 +23,41 @@ import {
 } from 'react-native';
 
 import { FearVsRealityChart } from '@/components/FearVsRealityChart';
+import { LocationDisclosureModal } from '@/components/LocationDisclosureModal';
 import { PipMascot } from '@/components/PipMascot';
 import { ScreenShell } from '@/components/ScreenShell';
 import { TactileButton } from '@/components/TactileButton';
 import { BADGE_CATALOG } from '@/data/curriculum';
 import { getLevelInfo } from '@/domain/gamification';
+import {
+  countLearnedNights,
+  REQUIRED_LEARNING_NIGHTS,
+} from '@/domain/homeLearning';
 import { getMiniSpinTrend, interpretMiniSpin } from '@/domain/scoring';
+import { computeHomeNudgeScheduleDates } from '@/domain/smartNotifications';
+import {
+  captureCurrentLocationAsHome,
+  getSmartLocationPermissionStatus,
+  requestSmartLocationPermissions,
+  startHomeGeofencing,
+  startHomeLearning,
+  stopAllLocationTasks,
+} from '@/services/locationTasks';
 import { useAppStore } from '@/store/useAppStore';
 import { colors, radius, shadows, spacing, typography } from '@/theme/tokens';
-import { MiniSpinAnswer } from '@/types/models';
+import {
+  createDefaultSmartReminderState,
+  MiniSpinAnswer,
+  ReminderMode,
+} from '@/types/models';
 import { triggerSelectionHaptic, triggerSuccessHaptic } from '@/utils/haptics';
 import {
   cancelAllReminders,
+  cancelScheduledNotifications,
   formatReminderTime,
+  requestNotificationPermission,
   scheduleDailyReminder,
+  scheduleSmartHomeNudgeBatch,
 } from '@/utils/notifications';
 
 const MINI_SPIN_ITEMS = [
@@ -69,6 +93,12 @@ export default function ProgressScreen() {
     [MiniSpinAnswer, MiniSpinAnswer, MiniSpinAnswer]
   >([2, 2, 2]);
   const [reminderStatus, setReminderStatus] = useState<string | null>(null);
+  const [showLocationDisclosure, setShowLocationDisclosure] = useState(false);
+  const [disclosureIntent, setDisclosureIntent] = useState<
+    'smart' | 'set_home_now'
+  >('smart');
+  const [needsLocationSettings, setNeedsLocationSettings] = useState(false);
+  const [busySmartAction, setBusySmartAction] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
   const levelInfo = getLevelInfo(xp);
@@ -79,6 +109,7 @@ export default function ProgressScreen() {
   const spinInfo = latestSpin ? interpretMiniSpin(latestSpin.total) : null;
   const spinTrend = getMiniSpinTrend(miniSpinHistory);
   const earnedIds = new Set(earnedBadges.map((b) => b.id));
+  const learnedNights = countLearnedNights(reminders.smart.learningSamples);
 
   const setSpinAnswer = (idx: 0 | 1 | 2, val: MiniSpinAnswer) => {
     void triggerSelectionHaptic();
@@ -95,16 +126,111 @@ export default function ProgressScreen() {
     setRetakingSpin(false);
   };
 
+  const activateSmartReminders = async () => {
+    setBusySmartAction(true);
+    setReminderStatus(null);
+    setNeedsLocationSettings(false);
+    try {
+      const notifGranted = await requestNotificationPermission();
+      if (!notifGranted) {
+        setReminderStatus('Notification permission was not granted.');
+        return;
+      }
+
+      const locRes = await requestSmartLocationPermissions();
+      if (!locRes.granted) {
+        setNeedsLocationSettings(true);
+        setReminderStatus(
+          locRes.reason ??
+            'Allow "Always" location in Settings for Smart Reminders.',
+        );
+        return;
+      }
+
+      await cancelAllReminders();
+
+      const existingHome = reminders.smart.homeLocation;
+      if (existingHome) {
+        const geoRes = await startHomeGeofencing(existingHome);
+        if (!geoRes.ok) {
+          setReminderStatus(
+            geoRes.reason ?? 'Could not start home geofencing.',
+          );
+          return;
+        }
+        await updateReminders({
+          ...reminders,
+          enabled: true,
+          mode: 'smart',
+          smart: {
+            ...reminders.smart,
+            homeStatus: 'ready',
+            presence: 'unknown',
+            pendingOutsideNudgeId: null,
+            pendingHomeNudgeIds: [],
+          },
+        });
+        setReminderStatus('Smart Reminders active using your saved Home.');
+      } else {
+        const learnRes = await startHomeLearning();
+        if (!learnRes.ok) {
+          setReminderStatus(
+            learnRes.reason ?? 'Could not start home learning.',
+          );
+          return;
+        }
+        await updateReminders({
+          ...reminders,
+          enabled: true,
+          mode: 'smart',
+          smart: {
+            ...reminders.smart,
+            homeStatus: 'learning',
+            pendingOutsideNudgeId: null,
+            pendingHomeNudgeIds: [],
+          },
+        });
+        setReminderStatus(
+          'Smart Reminders active — learning your home automatically over 2 nights.',
+        );
+      }
+    } finally {
+      setBusySmartAction(false);
+    }
+  };
+
   const handleToggleReminder = async (enabled: boolean) => {
     setReminderStatus(null);
+    setNeedsLocationSettings(false);
     if (!enabled) {
+      await stopAllLocationTasks();
       await cancelAllReminders();
-      await updateReminders({ ...reminders, enabled: false });
+      await updateReminders({
+        ...reminders,
+        enabled: false,
+        smart: {
+          ...reminders.smart,
+          pendingOutsideNudgeId: null,
+          pendingHomeNudgeIds: [],
+        },
+      });
       return;
     }
+
+    if (reminders.mode === 'smart') {
+      const perm = await getSmartLocationPermissionStatus();
+      if (!perm.granted) {
+        setDisclosureIntent('smart');
+        setShowLocationDisclosure(true);
+        return;
+      }
+      await activateSmartReminders();
+      return;
+    }
+
     const res = await scheduleDailyReminder(reminders.hour, reminders.minute);
     if (res.scheduled) {
-      await updateReminders({ ...reminders, enabled: true });
+      await updateReminders({ ...reminders, enabled: true, mode: 'daily' });
       setReminderStatus(
         `Scheduled daily at ${formatReminderTime(reminders.hour, reminders.minute)}.`,
       );
@@ -114,11 +240,186 @@ export default function ProgressScreen() {
     }
   };
 
+  const handleSelectMode = async (
+    mode: ReminderMode,
+    forceEnableDaily: boolean = false,
+  ) => {
+    if (mode === reminders.mode && !forceEnableDaily) return;
+    void triggerSelectionHaptic();
+    setReminderStatus(null);
+    setNeedsLocationSettings(false);
+
+    if (mode === 'daily') {
+      await stopAllLocationTasks();
+      await cancelScheduledNotifications([
+        ...(reminders.smart.pendingOutsideNudgeId
+          ? [reminders.smart.pendingOutsideNudgeId]
+          : []),
+        ...reminders.smart.pendingHomeNudgeIds,
+      ]);
+      if ((reminders.enabled || forceEnableDaily) && Platform.OS !== 'web') {
+        const res = await scheduleDailyReminder(
+          reminders.hour,
+          reminders.minute,
+        );
+        await updateReminders({
+          ...reminders,
+          mode: 'daily',
+          enabled: res.scheduled,
+          smart: {
+            ...reminders.smart,
+            pendingOutsideNudgeId: null,
+            pendingHomeNudgeIds: [],
+          },
+        });
+        setReminderStatus(
+          res.scheduled
+            ? `Switched to daily reminder at ${formatReminderTime(reminders.hour, reminders.minute)}.`
+            : (res.reason ?? null),
+        );
+      } else {
+        await updateReminders({
+          ...reminders,
+          mode: 'daily',
+          smart: {
+            ...reminders.smart,
+            pendingOutsideNudgeId: null,
+            pendingHomeNudgeIds: [],
+          },
+        });
+      }
+      return;
+    }
+
+    const perm = await getSmartLocationPermissionStatus();
+    if (!perm.granted) {
+      setDisclosureIntent('smart');
+      setShowLocationDisclosure(true);
+      return;
+    }
+    await activateSmartReminders();
+  };
+
+  const handleSetHomeNow = async (requestPermissions: boolean = false) => {
+    setBusySmartAction(true);
+    setReminderStatus(null);
+    setNeedsLocationSettings(false);
+    try {
+      const notifGranted = await requestNotificationPermission();
+      if (!notifGranted) {
+        setReminderStatus('Notification permission was not granted.');
+        return;
+      }
+
+      const perm = requestPermissions
+        ? await requestSmartLocationPermissions()
+        : await getSmartLocationPermissionStatus();
+      if (!perm.granted) {
+        if (requestPermissions) {
+          setNeedsLocationSettings(true);
+          setReminderStatus(
+            perm.reason ??
+              'Allow "Always" location in Settings for Smart Reminders.',
+          );
+        } else {
+          setDisclosureIntent('set_home_now');
+          setShowLocationDisclosure(true);
+        }
+        return;
+      }
+
+      await cancelAllReminders();
+
+      const res = await captureCurrentLocationAsHome();
+      if (!res.ok || !res.home) {
+        setReminderStatus(res.reason ?? 'Could not save current location.');
+        return;
+      }
+
+      const now = new Date();
+      const homeIds = await scheduleSmartHomeNudgeBatch(
+        computeHomeNudgeScheduleDates(now),
+      );
+      await updateReminders({
+        ...reminders,
+        enabled: true,
+        mode: 'smart',
+        smart: {
+          ...reminders.smart,
+          homeStatus: 'ready',
+          homeLocation: res.home,
+          learningSamples: [],
+          presence: 'home',
+          lastEnteredHomeAt: now.toISOString(),
+          lastHomeNudgeBatchAt: now.toISOString(),
+          pendingOutsideNudgeId: null,
+          pendingHomeNudgeIds: homeIds,
+        },
+      });
+      void triggerSuccessHaptic();
+      setReminderStatus(
+        'Home saved! Reminders will stay quiet here and nudge you when you head out.',
+      );
+    } finally {
+      setBusySmartAction(false);
+    }
+  };
+
+  const handleRelearnHome = async () => {
+    setBusySmartAction(true);
+    setReminderStatus(null);
+    setNeedsLocationSettings(false);
+    try {
+      const perm = await getSmartLocationPermissionStatus();
+      if (!perm.granted) {
+        setNeedsLocationSettings(true);
+        setReminderStatus(
+          'Allow "Always" location in Settings before re-learning Home.',
+        );
+        return;
+      }
+
+      await stopAllLocationTasks();
+      await cancelScheduledNotifications([
+        ...(reminders.smart.pendingOutsideNudgeId
+          ? [reminders.smart.pendingOutsideNudgeId]
+          : []),
+        ...reminders.smart.pendingHomeNudgeIds,
+      ]);
+      const learnRes = await startHomeLearning();
+      await updateReminders({
+        ...reminders,
+        enabled: learnRes.ok,
+        mode: 'smart',
+        smart: {
+          ...createDefaultSmartReminderState(),
+          homeStatus: learnRes.ok ? 'learning' : 'unconfigured',
+        },
+      });
+      setReminderStatus(
+        learnRes.ok
+          ? 'Home reset — learning your new home over the next 2 nights.'
+          : (learnRes.reason ?? 'Could not restart home learning.'),
+      );
+    } finally {
+      setBusySmartAction(false);
+    }
+  };
+
   const handleSelectPreset = async (hour: number, minute: number) => {
     void triggerSelectionHaptic();
-    if (reminders.enabled && Platform.OS !== 'web') {
+    if (
+      reminders.enabled &&
+      reminders.mode === 'daily' &&
+      Platform.OS !== 'web'
+    ) {
       const res = await scheduleDailyReminder(hour, minute);
-      await updateReminders({ enabled: res.scheduled, hour, minute });
+      await updateReminders({
+        ...reminders,
+        enabled: res.scheduled,
+        hour,
+        minute,
+      });
       setReminderStatus(
         res.scheduled
           ? `Updated to ${formatReminderTime(hour, minute)}.`
@@ -130,6 +431,7 @@ export default function ProgressScreen() {
   };
 
   const handleConfirmReset = async () => {
+    await stopAllLocationTasks();
     await cancelAllReminders();
     await resetAllProgress();
     setConfirmReset(false);
@@ -330,56 +632,185 @@ export default function ProgressScreen() {
         </View>
       </View>
 
-      {/* Gentle Daily Reminders */}
+      {/* Smart & Daily Reminders */}
       <View style={styles.card}>
         <View style={styles.reminderHeader}>
           <View style={styles.inlineIcon}>
             <Bell size={18} color={colors.emerald} />
-            <Text style={styles.cardTitle}>Daily Reminder</Text>
+            <Text style={styles.cardTitle}>Smart Reminders</Text>
           </View>
           <Switch
             value={reminders.enabled}
             onValueChange={(v) => void handleToggleReminder(v)}
-            disabled={Platform.OS === 'web'}
+            disabled={Platform.OS === 'web' || busySmartAction}
             trackColor={{ false: colors.border, true: colors.emerald }}
           />
         </View>
-        <Text style={styles.cardSub}>
-          {Platform.OS === 'web'
-            ? 'Local reminders are supported on iOS & Android (Expo Go).'
-            : `Preferred time: ${formatReminderTime(reminders.hour, reminders.minute)}`}
-        </Text>
-        {Platform.OS !== 'web' ? (
-          <View style={styles.presetRow}>
-            {REMINDER_PRESETS.map((p) => {
-              const active =
-                reminders.hour === p.hour && reminders.minute === p.minute;
-              return (
-                <Pressable
-                  key={p.label}
-                  onPress={() => void handleSelectPreset(p.hour, p.minute)}
+
+        {Platform.OS === 'web' ? (
+          <Text style={styles.cardSub}>
+            Smart location and local reminders are supported on iOS & Android.
+          </Text>
+        ) : (
+          <>
+            <View style={styles.modeRow}>
+              <Pressable
+                onPress={() => void handleSelectMode('smart')}
+                style={[
+                  styles.modeChip,
+                  reminders.mode === 'smart' && styles.modeChipActive,
+                ]}
+              >
+                <MapPin
+                  size={14}
+                  color={
+                    reminders.mode === 'smart'
+                      ? '#FFFFFF'
+                      : colors.textSecondary
+                  }
+                />
+                <Text
                   style={[
-                    styles.timeChip,
-                    active && styles.timeChipActive,
+                    styles.modeChipText,
+                    reminders.mode === 'smart' && styles.modeChipTextActive,
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.timeText,
-                      active && { color: '#FFFFFF', fontWeight: '700' },
-                    ]}
-                  >
-                    {p.label}
+                  Smart (Location)
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => void handleSelectMode('daily')}
+                style={[
+                  styles.modeChip,
+                  reminders.mode === 'daily' && styles.modeChipActive,
+                ]}
+              >
+                <Bell
+                  size={14}
+                  color={
+                    reminders.mode === 'daily'
+                      ? '#FFFFFF'
+                      : colors.textSecondary
+                  }
+                />
+                <Text
+                  style={[
+                    styles.modeChipText,
+                    reminders.mode === 'daily' && styles.modeChipTextActive,
+                  ]}
+                >
+                  Daily Time
+                </Text>
+              </Pressable>
+            </View>
+
+            {reminders.mode === 'smart' ? (
+              <View style={styles.smartBox}>
+                <Text style={styles.smartRulesText}>
+                  Quiet at home · Check-in every 5 days inside · Step idea when
+                  you head out.
+                </Text>
+
+                <View style={styles.smartStatusPill}>
+                  <MapPin size={14} color={colors.emerald} />
+                  <Text style={styles.smartStatusText}>
+                    {reminders.smart.homeStatus === 'ready'
+                      ? 'Home detected · Quiet while at home'
+                      : reminders.smart.homeStatus === 'learning'
+                        ? `Learning your home (${learnedNights}/${REQUIRED_LEARNING_NIGHTS} nights)`
+                        : 'Home not set yet — turn on to auto-learn'}
                   </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
+                </View>
+
+                <View style={styles.smartActionsRow}>
+                  <TactileButton
+                    label="I'm home right now"
+                    variant="emerald"
+                    size="sm"
+                    disabled={busySmartAction}
+                    icon={<MapPin size={14} color="#FFFFFF" />}
+                    onPress={() => void handleSetHomeNow()}
+                  />
+                  {reminders.smart.homeStatus === 'ready' ? (
+                    <TactileButton
+                      label="Re-learn Home"
+                      variant="outline"
+                      size="sm"
+                      disabled={busySmartAction}
+                      icon={<RefreshCw size={14} color={colors.textPrimary} />}
+                      onPress={() => void handleRelearnHome()}
+                    />
+                  ) : null}
+                </View>
+
+                {needsLocationSettings ? (
+                  <TactileButton
+                    label="Open Settings"
+                    variant="teal"
+                    size="sm"
+                    onPress={() => void Linking.openSettings()}
+                  />
+                ) : null}
+              </View>
+            ) : (
+              <>
+                <Text style={styles.cardSub}>
+                  Preferred time:{' '}
+                  {formatReminderTime(reminders.hour, reminders.minute)}
+                </Text>
+                <View style={styles.presetRow}>
+                  {REMINDER_PRESETS.map((p) => {
+                    const active =
+                      reminders.hour === p.hour &&
+                      reminders.minute === p.minute;
+                    return (
+                      <Pressable
+                        key={p.label}
+                        onPress={() => void handleSelectPreset(p.hour, p.minute)}
+                        style={[
+                          styles.timeChip,
+                          active && styles.timeChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.timeText,
+                            active && { color: '#FFFFFF', fontWeight: '700' },
+                          ]}
+                        >
+                          {p.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            )}
+          </>
+        )}
+
         {reminderStatus ? (
           <Text style={styles.reminderStatus}>{reminderStatus}</Text>
         ) : null}
       </View>
+
+      <LocationDisclosureModal
+        visible={showLocationDisclosure}
+        onAccept={() => {
+          setShowLocationDisclosure(false);
+          if (disclosureIntent === 'set_home_now') {
+            void handleSetHomeNow(true);
+          } else {
+            void activateSmartReminders();
+          }
+        }}
+        onDecline={() => {
+          setShowLocationDisclosure(false);
+          void handleSelectMode('daily', true);
+        }}
+        onDismiss={() => setShowLocationDisclosure(false)}
+      />
 
       {/* Safety & Crisis Resources Link */}
       <Pressable
@@ -622,6 +1053,66 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    marginBottom: spacing.xs,
+  },
+  modeChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    backgroundColor: colors.canvas,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+  },
+  modeChipActive: {
+    backgroundColor: colors.emerald,
+    borderColor: colors.emeraldLip,
+  },
+  modeChipText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    fontWeight: '600',
+  },
+  modeChipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  smartBox: {
+    marginTop: spacing.xs,
+    gap: spacing.sm,
+  },
+  smartRulesText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+  },
+  smartStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.emeraldSoft,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 8,
+  },
+  smartStatusText: {
+    ...typography.caption,
+    color: colors.textPrimary,
+    fontWeight: '600',
+    flex: 1,
+  },
+  smartActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
   },
   presetRow: {
     flexDirection: 'row',

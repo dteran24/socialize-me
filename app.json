@@ -29,6 +29,16 @@
       "expo-router",
       "expo-notifications",
       [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Socialize Me uses your location in the background to stay quiet at home and nudge you with a challenge when you head out.",
+          "locationWhenInUsePermission": "Socialize Me uses your location to recognize home and suggest social challenges when you're out.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#FBF8F3",

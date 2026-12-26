@@ -255,10 +255,92 @@ export interface StreakState {
   shieldedDateKeys: string[];
 }
 
+export type ReminderMode = 'smart' | 'daily';
+
+export type HomeLocationSource = 'auto' | 'current_location';
+
+export interface HomeLocation {
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  source: HomeLocationSource;
+  learnedAt: string;
+}
+
+export interface NightLocationSample {
+  latitude: number;
+  longitude: number;
+  timestamp: string;
+  nightKey: string;
+}
+
+export type PresenceState = 'unknown' | 'home' | 'away';
+
+export interface SmartReminderState {
+  homeStatus: 'unconfigured' | 'learning' | 'ready';
+  homeLocation: HomeLocation | null;
+  learningSamples: NightLocationSample[];
+  presence: PresenceState;
+  lastEnteredHomeAt: string | null;
+  lastLeftHomeAt: string | null;
+  lastHomeNudgeBatchAt: string | null;
+  lastOutsideNudgeDateKey: string | null;
+  pendingOutsideNudgeId: string | null;
+  pendingHomeNudgeIds: string[];
+}
+
 export interface ReminderSettings {
   enabled: boolean;
+  mode: ReminderMode;
   hour: number;
   minute: number;
+  smart: SmartReminderState;
+}
+
+export function createDefaultSmartReminderState(): SmartReminderState {
+  return {
+    homeStatus: 'unconfigured',
+    homeLocation: null,
+    learningSamples: [],
+    presence: 'unknown',
+    lastEnteredHomeAt: null,
+    lastLeftHomeAt: null,
+    lastHomeNudgeBatchAt: null,
+    lastOutsideNudgeDateKey: null,
+    pendingOutsideNudgeId: null,
+    pendingHomeNudgeIds: [],
+  };
+}
+
+export function normalizeReminderSettings(
+  input?: Partial<ReminderSettings> | null,
+): ReminderSettings {
+  const defaultSmart = createDefaultSmartReminderState();
+  const rawSmart = input?.smart;
+  return {
+    enabled: typeof input?.enabled === 'boolean' ? input.enabled : false,
+    mode: input?.mode === 'smart' || input?.mode === 'daily' ? input.mode : 'daily',
+    hour: typeof input?.hour === 'number' ? input.hour : 18,
+    minute: typeof input?.minute === 'number' ? input.minute : 0,
+    smart: {
+      ...defaultSmart,
+      ...(rawSmart ?? {}),
+      lastHomeNudgeBatchAt:
+        typeof rawSmart?.lastHomeNudgeBatchAt === 'string'
+          ? rawSmart.lastHomeNudgeBatchAt
+          : null,
+      learningSamples: Array.isArray(rawSmart?.learningSamples)
+        ? rawSmart.learningSamples
+        : [],
+      pendingHomeNudgeIds: Array.isArray(rawSmart?.pendingHomeNudgeIds)
+        ? rawSmart.pendingHomeNudgeIds
+        : [],
+      pendingOutsideNudgeId:
+        typeof rawSmart?.pendingOutsideNudgeId === 'string'
+          ? rawSmart.pendingOutsideNudgeId
+          : null,
+    },
+  };
 }
 
 export interface UserProfile {

@@ -11,14 +11,27 @@ import {
   View,
 } from 'react-native';
 
+import { LocationDisclosureModal } from '@/components/LocationDisclosureModal';
 import { PipMascot } from '@/components/PipMascot';
 import { ScreenShell } from '@/components/ScreenShell';
 import { TactileButton } from '@/components/TactileButton';
+import {
+  requestSmartLocationPermissions,
+  startHomeLearning,
+} from '@/services/locationTasks';
 import { useAppStore } from '@/store/useAppStore';
 import { colors, radius, shadows, spacing, typography } from '@/theme/tokens';
-import { FOCUS_AREAS, FocusArea, MiniSpinAnswer } from '@/types/models';
+import {
+  FOCUS_AREAS,
+  FocusArea,
+  MiniSpinAnswer,
+  normalizeReminderSettings,
+} from '@/types/models';
 import { triggerSelectionHaptic, triggerSuccessHaptic } from '@/utils/haptics';
-import { scheduleDailyReminder } from '@/utils/notifications';
+import {
+  requestNotificationPermission,
+  scheduleDailyReminder,
+} from '@/utils/notifications';
 
 const MINI_SPIN_ITEMS = [
   'Fear of embarrassment causes me to avoid doing things or speaking to people.',
@@ -48,6 +61,7 @@ export default function OnboardingScreen() {
     'small_talk',
   ]);
   const [reminderEnabled, setReminderEnabled] = useState(false);
+  const [showLocationDisclosure, setShowLocationDisclosure] = useState(false);
   const [acceptedDisclaimer, setAcceptedDisclaimer] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -73,14 +87,63 @@ export default function OnboardingScreen() {
     });
   };
 
-  const handleFinish = async () => {
+  const finishOnboardingWithReminders = async (
+    preference: 'none' | 'smart' | 'daily',
+  ) => {
     if (!acceptedDisclaimer || saving) return;
     setSaving(true);
     try {
-      let reminders = { enabled: false, hour: 18, minute: 0 };
-      if (reminderEnabled && Platform.OS !== 'web') {
+      let reminders = normalizeReminderSettings({
+        enabled: false,
+        mode: 'daily',
+        hour: 18,
+        minute: 0,
+      });
+
+      if (preference === 'smart' && Platform.OS !== 'web') {
+        const notifGranted = await requestNotificationPermission();
+        if (notifGranted) {
+          const locRes = await requestSmartLocationPermissions();
+          if (locRes.granted) {
+            const learnRes = await startHomeLearning();
+            if (learnRes.ok) {
+              reminders = normalizeReminderSettings({
+                enabled: true,
+                mode: 'smart',
+                hour: 18,
+                minute: 0,
+                smart: {
+                  ...reminders.smart,
+                  homeStatus: 'learning',
+                },
+              });
+            } else {
+              const fallback = await scheduleDailyReminder(18, 0);
+              reminders = normalizeReminderSettings({
+                enabled: fallback.scheduled,
+                mode: 'daily',
+                hour: 18,
+                minute: 0,
+              });
+            }
+          } else {
+            const fallback = await scheduleDailyReminder(18, 0);
+            reminders = normalizeReminderSettings({
+              enabled: fallback.scheduled,
+              mode: 'daily',
+              hour: 18,
+              minute: 0,
+            });
+          }
+        }
+      } else if (preference === 'daily' && Platform.OS !== 'web') {
         const res = await scheduleDailyReminder(18, 0);
-        reminders = { enabled: res.scheduled, hour: 18, minute: 0 };
+        reminders = normalizeReminderSettings({
+          enabled: res.scheduled,
+          mode: 'daily',
+          hour: 18,
+          minute: 0,
+        });
       }
 
       await completeOnboarding({
@@ -99,6 +162,15 @@ export default function OnboardingScreen() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleFinish = async () => {
+    if (!acceptedDisclaimer || saving) return;
+    if (reminderEnabled && Platform.OS !== 'web') {
+      setShowLocationDisclosure(true);
+      return;
+    }
+    await finishOnboardingWithReminders('none');
   };
 
   return (
@@ -299,11 +371,11 @@ export default function OnboardingScreen() {
                 <Bell size={20} color={colors.emerald} />
               </View>
               <View style={styles.reminderText}>
-                <Text style={styles.areaTitle}>Gentle Daily Reminder</Text>
+                <Text style={styles.areaTitle}>Smart Reminders</Text>
                 <Text style={styles.areaDesc}>
                   {Platform.OS === 'web'
-                    ? 'Available on iOS & Android via Expo Go.'
-                    : 'A warm 6:00 PM nudge (you can change anytime).'}
+                    ? 'Available on iOS & Android.'
+                    : 'Quiet at home · gentle step ideas when you head out (or 6 PM daily).'}
                 </Text>
               </View>
               <Switch
@@ -314,6 +386,19 @@ export default function OnboardingScreen() {
               />
             </View>
           </View>
+
+          <LocationDisclosureModal
+            visible={showLocationDisclosure}
+            onAccept={() => {
+              setShowLocationDisclosure(false);
+              void finishOnboardingWithReminders('smart');
+            }}
+            onDecline={() => {
+              setShowLocationDisclosure(false);
+              void finishOnboardingWithReminders('daily');
+            }}
+            onDismiss={() => setShowLocationDisclosure(false)}
+          />
 
           <Pressable
             onPress={() => {

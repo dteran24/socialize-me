@@ -1,4 +1,5 @@
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
 
 const DAILY_REMINDER_MESSAGES = [
@@ -98,6 +99,125 @@ export async function scheduleDailyReminder(
       scheduled: false,
       reason: 'Could not schedule reminder on this device.',
     };
+  }
+}
+
+export const SMART_REMINDER_CHANNEL_ID = 'smart-reminders';
+
+const HOME_INACTIVITY_MESSAGES = [
+  "Pip misses stepping out with you — it's been a few days at home. Ready for a tiny 2-minute outing?",
+  'Fresh air and one small hello can shift the whole week. Want to pick a gentle step?',
+  'No pressure at all — whenever you feel ready, Pip has a low-key outdoor step waiting for you.',
+];
+
+let channelConfigured = false;
+
+export async function ensureNotificationChannel(): Promise<void> {
+  if (Platform.OS !== 'android' || channelConfigured) return;
+  try {
+    await Notifications.setNotificationChannelAsync(SMART_REMINDER_CHANNEL_ID, {
+      name: 'Smart Reminders',
+      importance: AndroidImportance.DEFAULT,
+    });
+    channelConfigured = true;
+  } catch {
+    // Ignore if unavailable
+  }
+}
+
+export async function cancelScheduledNotifications(
+  ids: string[],
+): Promise<void> {
+  if (Platform.OS === 'web' || ids.length === 0) return;
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        await Notifications.cancelScheduledNotificationAsync(id);
+      } catch {
+        // Ignore already-fired or unknown notification IDs
+      }
+    }),
+  );
+}
+
+export async function scheduleSmartOutsideNudge(opts: {
+  title: string;
+  body: string;
+  ladderItemId?: string;
+  fireAt?: Date;
+}): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    configureNotificationHandler();
+    await ensureNotificationChannel();
+    const granted = await getNotificationPermissionGranted();
+    if (!granted) return null;
+
+    const data: Record<string, string> = {
+      kind: 'outside_challenge',
+      route: '/log-step',
+    };
+    if (opts.ladderItemId) {
+      data.ladderItemId = opts.ladderItemId;
+    }
+
+    const trigger: Notifications.NotificationTriggerInput = opts.fireAt
+      ? {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: opts.fireAt,
+          channelId:
+            Platform.OS === 'android' ? SMART_REMINDER_CHANNEL_ID : undefined,
+        }
+      : null;
+
+    return await Notifications.scheduleNotificationAsync({
+      content: {
+        title: opts.title,
+        body: opts.body,
+        data,
+      },
+      trigger,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function scheduleSmartHomeNudgeBatch(
+  dates: Date[],
+): Promise<string[]> {
+  if (Platform.OS === 'web' || dates.length === 0) return [];
+  try {
+    configureNotificationHandler();
+    await ensureNotificationChannel();
+    const granted = await getNotificationPermissionGranted();
+    if (!granted) return [];
+
+    const ids: string[] = [];
+    for (let i = 0; i < dates.length; i++) {
+      const body =
+        HOME_INACTIVITY_MESSAGES[i % HOME_INACTIVITY_MESSAGES.length];
+      const id = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: 'Pip is checking in',
+          body,
+          data: {
+            kind: 'home_inactivity',
+            route: '/(tabs)/home',
+          },
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: dates[i],
+          channelId:
+            Platform.OS === 'android' ? SMART_REMINDER_CHANNEL_ID : undefined,
+        },
+      });
+      ids.push(id);
+    }
+    return ids;
+  } catch {
+    return [];
   }
 }
 

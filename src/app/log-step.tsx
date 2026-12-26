@@ -8,7 +8,7 @@ import {
   Store,
   X,
 } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PipMascot } from '@/components/PipMascot';
@@ -28,6 +28,7 @@ import {
   typography,
 } from '@/theme/tokens';
 import { triggerSelectionHaptic, triggerSuccessHaptic } from '@/utils/haptics';
+import { cancelScheduledNotifications } from '@/utils/notifications';
 
 type LogMode = 'quick' | 'guided';
 type GuidedStage = 'predict' | 'live' | 'debrief';
@@ -82,6 +83,17 @@ export default function LogStepScreen() {
   const [realityOutcome, setRealityOutcome] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const syncedLadderIdRef = useRef<string | null>(matchedLadderItem?.id ?? null);
+  useEffect(() => {
+    if (!matchedLadderItem) return;
+    if (syncedLadderIdRef.current === matchedLadderItem.id) return;
+    syncedLadderIdRef.current = matchedLadderItem.id;
+    setMode('guided');
+    setTitle(matchedLadderItem.title);
+    setExpectedSuds(matchedLadderItem.targetSuds);
+    setActualSuds(Math.max(10, matchedLadderItem.targetSuds - 15));
+  }, [matchedLadderItem]);
+
   // Result state after completion
   const [reward, setReward] = useState<ActivityRewardSummary | null>(null);
 
@@ -103,6 +115,12 @@ export default function LogStepScreen() {
     if (saving) return;
     setSaving(true);
     try {
+      const pendingOutsideId =
+        useAppStore.getState().reminders.smart.pendingOutsideNudgeId;
+      if (pendingOutsideId) {
+        void cancelScheduledNotifications([pendingOutsideId]);
+      }
+
       const summary = await logMissionCompletion({
         ladderItemId: matchedLadderItem?.id,
         title: cleanTitle,
